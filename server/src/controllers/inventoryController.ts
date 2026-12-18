@@ -609,8 +609,13 @@ export async function confirmInventoryReceipt(
   next: NextFunction
 ): Promise<void> {
   try {
-    const { shipmentId, receivedBy } = req.body as ConfirmReceiptInput;
-    const result = await confirmReplenishmentReceipt(shipmentId, receivedBy, getIo(req));
+    const { shipmentId, receivedBy, receiverContact, receiverNotes, deliveryAddress } =
+      req.body as ConfirmReceiptInput;
+    const result = await confirmReplenishmentReceipt(shipmentId, receivedBy, getIo(req), {
+      receiverContact,
+      receiverNotes,
+      deliveryAddress,
+    });
 
     res.status(200).json({
       success: true,

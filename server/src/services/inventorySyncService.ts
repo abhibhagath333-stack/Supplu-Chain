@@ -5,6 +5,7 @@ import {
   type ReplenishmentStatus,
 } from '../models/ReplenishmentRecord.js';
 import { ShipmentModel, type IShipment } from '../models/Shipment.js';
+import { ReportModel } from '../models/ReportRecord.js';
 import { AppError } from '../middleware/validate.js';
 import { emitInventoryEvent } from '../sockets/trackingSocket.js';
 import { evaluateInventoryItem, type EnrichedInventoryItem } from './inventoryEngine.js';
@@ -114,6 +115,33 @@ export async function syncInventoryForShipment(
       activeShipments.length > 0 ? activeShipments[0].estimatedDelivery : null,
   });
 
+  if (shipment.status === 'Delivered') {
+    await ReportModel.upsert({
+      reportId: `RPT-RCPT-${shipment.shipmentId}`,
+      reportType: shipment.inventoryReceived ? 'confirmed_receipt' : 'awaiting_receipt',
+      title: shipment.inventoryReceived
+        ? `Warehouse Receipt Confirmed — ${shipment.shipmentId}`
+        : `Delivered Replenishment Awaiting Warehouse Receipt Confirmation — ${shipment.shipmentId}`,
+      summary: shipment.inventoryReceived
+        ? `+${shipment.quantity} ${item.quantityUnit} of ${item.productName} verified and added to ${item.warehouse}.`
+        : `${item.productName} (+${shipment.quantity} ${item.quantityUnit}) delivered to ${item.warehouse}. Confirm physical receipt to add stock.`,
+      status: shipment.inventoryReceived ? 'Confirmed' : 'Pending Confirmation',
+      shipmentId: shipment.shipmentId,
+      productId: item.productId,
+      warehouse: shipment.targetWarehouse || item.warehouse,
+      supplierName: shipment.supplierName,
+      quantity: shipment.quantity,
+      quantityUnit: shipment.quantityUnit || item.quantityUnit,
+      estimatedValueInr:
+        shipment.estimatedValueInr ?? Math.round(shipment.quantity * item.unitCostInr),
+      payload: {
+        shipmentLink: `/shipments/${shipment.shipmentId}`,
+        sku: item.sku,
+        productName: item.productName,
+      },
+    });
+  }
+
   const enriched = await getEnrichedInventoryByProductId(item.productId);
   if (enriched) {
     emitInventoryEvent(io, 'inventory:updated', {
@@ -153,7 +181,12 @@ export async function syncInventoryForShipment(
 export async function confirmReplenishmentReceipt(
   shipmentIdInput: string,
   receivedBy: string,
-  io?: SocketIOServer
+  io?: SocketIOServer,
+  receiverMeta?: {
+    receiverContact?: string;
+    receiverNotes?: string;
+    deliveryAddress?: string;
+  }
 ): Promise<{
   shipment: IShipment;
   inventory: EnrichedInventoryItem;
@@ -205,6 +238,84 @@ export async function confirmReplenishmentReceipt(
   }
 
   await ReplenishmentRecordModel.markReceived(shipmentId, receivedBy);
+
+  const receiverName = receivedBy.trim() || 'Warehouse Receiving Desk';
+  const deliveryAddress =
+    receiverMeta?.deliveryAddress?.trim() ||
+    claimedShipment.destination ||
+    `${updatedInventory.warehouse}, ${updatedInventory.city}, ${updatedInventory.state} (${updatedInventory.pinCode})`;
+  const receiverContact = receiverMeta?.receiverContact?.trim() || '+91-80-4090-1200';
+  const receiverNotes =
+    receiverMeta?.receiverNotes?.trim() ||
+    'Physical inventory verified and added to warehouse stock.';
+  const nowIso = new Date().toISOString();
+
+  await ReportModel.upsert({
+    reportId: `RPT-RCPT-${shipmentId}`,
+    reportType: 'confirmed_receipt',
+    title: `Warehouse Receipt Confirmed — ${shipmentId}`,
+    summary: `+${claimedShipment.quantity} ${updatedInventory.quantityUnit} of ${updatedInventory.productName} verified by ${receiverName} at ${deliveryAddress}.`,
+    status: 'Confirmed',
+    shipmentId,
+    productId: updatedInventory.productId,
+    warehouse: updatedInventory.warehouse,
+    supplierName: claimedShipment.supplierName,
+    quantity: claimedShipment.quantity,
+    quantityUnit: updatedInventory.quantityUnit,
+    estimatedValueInr:
+      claimedShipment.estimatedValueInr ??
+      Math.round(claimedShipment.quantity * updatedInventory.unitCostInr),
+    payload: {
+      shipmentLink: `/shipments/${shipmentId}`,
+      sku: updatedInventory.sku,
+      productName: updatedInventory.productName,
+      originAddress: claimedShipment.origin,
+      deliveryAddress,
+      destinationCoordinates: claimedShipment.destinationCoordinates,
+      deliveredAt: claimedShipment.actualDelivery
+        ? new Date(claimedShipment.actualDelivery).toISOString()
+        : nowIso,
+      receivedBy: receiverName,
+      receiverName,
+      receiverContact,
+      receiverNotes,
+      receivedAt: nowIso,
+    },
+  });
+
+  await ReportModel.upsert({
+    reportId: `RPT-DEL-${shipmentId}`,
+    reportType: 'delivery_pod',
+    title: `Delivery Report (e-POD) — ${shipmentId}`,
+    summary: `Delivered to ${receiverName} at ${deliveryAddress} (${new Date(nowIso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST).`,
+    status: 'Confirmed',
+    shipmentId,
+    productId: updatedInventory.productId,
+    warehouse: updatedInventory.warehouse,
+    supplierName: claimedShipment.supplierName,
+    quantity: claimedShipment.quantity,
+    quantityUnit: updatedInventory.quantityUnit,
+    estimatedValueInr:
+      claimedShipment.estimatedValueInr ??
+      Math.round(claimedShipment.quantity * updatedInventory.unitCostInr),
+    payload: {
+      shipmentLink: `/shipments/${shipmentId}`,
+      productName: updatedInventory.productName,
+      productCategory: claimedShipment.productCategory,
+      deliveredAt: claimedShipment.actualDelivery
+        ? new Date(claimedShipment.actualDelivery).toISOString()
+        : nowIso,
+      estimatedDelivery: new Date(claimedShipment.estimatedDelivery).toISOString(),
+      originAddress: claimedShipment.origin,
+      deliveryAddress,
+      destinationCoordinates: claimedShipment.destinationCoordinates,
+      receiverName,
+      receivedBy: receiverName,
+      receiverContact,
+      receiverNotes,
+      receivedAt: nowIso,
+    },
+  });
 
   const activeShipments = await ShipmentModel.findActiveForInventory(updatedInventory.productId);
   await InventoryItemModel.updateByProductId(updatedInventory.productId, {

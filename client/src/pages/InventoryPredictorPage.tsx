@@ -32,7 +32,6 @@ import {
 import {
   ApiError,
   adjustInventoryStock,
-  confirmReplenishmentReceipt,
   createReplenishmentOrder,
   fetchInventoryList,
   fetchInventoryOverview,
@@ -222,27 +221,6 @@ export function InventoryPredictorPage() {
     );
   };
 
-  const handleConfirmReceipt = async (shipmentId: string) => {
-    setBusyId(shipmentId);
-    try {
-      const res = await confirmReplenishmentReceipt(shipmentId, 'Warehouse Receiving Lead');
-      toast({
-        variant: 'success',
-        title: `Receipt confirmed (${shipmentId})`,
-        description: `Added +${formatNumber(res.shipment.quantity)} ${res.inventory.quantityUnit} to ${res.inventory.warehouse}.`,
-      });
-      notifyDataChanged();
-    } catch (err) {
-      toast({
-        variant: 'error',
-        title: 'Receipt confirmation failed',
-        description: err instanceof Error ? err.message : 'Could not confirm receipt.',
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const handleOrderRestock = async (item: InventoryItemRecord) => {
     setBusyId(item.productId);
     try {
@@ -429,45 +407,34 @@ export function InventoryPredictorPage() {
         })}
       </section>
 
-      {/* Pending Warehouse Receiving Confirmations */}
+      {/* Pending Warehouse Receiving Confirmations Link -> Stored in Reports Section */}
       {overview.pendingReceipts.length > 0 && (
         <Card className="border-blue-200 bg-blue-50/50">
-          <CardContent className="p-4 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-blue-900">
-              <ClipboardCheck className="h-4 w-4 text-primary" />
-              Delivered Replenishment Shipments Awaiting Warehouse Receipt Confirmation
+          <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1 text-xs">
+              <div className="flex items-center gap-2 font-bold text-blue-900">
+                <ClipboardCheck className="h-4 w-4 text-primary" />
+                {overview.pendingReceipts.length} Delivered Replenishment Report(s) Awaiting
+                Warehouse Receipt Confirmation
+              </div>
+              <p className="text-slate-700">
+                Stored in the Reports section:{' '}
+                {overview.pendingReceipts.map((rec, idx) => (
+                  <span key={rec.shipmentId}>
+                    {idx > 0 ? ', ' : ''}
+                    <Link
+                      to={`/shipments/${rec.shipmentId}`}
+                      className="font-mono font-semibold text-primary hover:underline"
+                    >
+                      {rec.shipmentId}
+                    </Link>
+                  </span>
+                ))}
+              </p>
             </div>
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {overview.pendingReceipts.map((rec) => (
-                <div
-                  key={rec.shipmentId}
-                  className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="text-xs">
-                    <div className="flex items-center gap-2">
-                      <Link
-                        to={`/shipments/${rec.shipmentId}`}
-                        className="font-mono font-bold text-primary hover:underline"
-                      >
-                        {rec.shipmentId}
-                      </Link>
-                      <ShipmentStatusBadge status={rec.status} />
-                    </div>
-                    <p className="mt-1 font-medium text-slate-800">
-                      {rec.productName} (+{formatNumber(rec.quantity)} {rec.quantityUnit})
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">{rec.warehouse}</p>
-                  </div>
-                  <Button
-                    size="sm"
-                    disabled={busyId === rec.shipmentId}
-                    onClick={() => void handleConfirmReceipt(rec.shipmentId)}
-                  >
-                    {busyId === rec.shipmentId ? 'Confirming...' : 'Confirm Receipt'}
-                  </Button>
-                </div>
-              ))}
-            </div>
+            <Button size="sm" asChild>
+              <Link to="/reports">Open Reports Section</Link>
+            </Button>
           </CardContent>
         </Card>
       )}
@@ -1153,12 +1120,10 @@ export function InventoryPredictorPage() {
                           </p>
                         </div>
                         {s.status === 'Delivered' && !s.inventoryReceived && (
-                          <Button
-                            size="sm"
-                            disabled={busyId === s.shipmentId}
-                            onClick={() => void handleConfirmReceipt(s.shipmentId)}
-                          >
-                            Confirm Receipt
+                          <Button size="sm" variant="outline" asChild>
+                            <Link to="/reports" onClick={() => setSelectedItem(null)}>
+                              Confirm in Reports
+                            </Link>
                           </Button>
                         )}
                       </div>

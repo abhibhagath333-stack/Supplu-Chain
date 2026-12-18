@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
+  CheckCircle2,
   Database,
   ExternalLink,
   MapPin,
@@ -10,15 +11,24 @@ import {
   Play,
   Radio,
   RefreshCw,
+  Route,
   Square,
 } from 'lucide-react';
-import { ApiError, fetchShipments } from '@/lib/api';
+import {
+  ApiError,
+  applyRouteOptimization,
+  fetchOptimizerOverview,
+  fetchShipments,
+} from '@/lib/api';
 import { STORAGE_KEYS, readLocalStorage, writeLocalStorage } from '@/lib/storage';
 import { formatDateTime, formatInr, formatKm, formatRelativeTime } from '@/lib/utils';
 import { useAppState } from '@/context/AppStateContext';
+import { useToast } from '@/context/ToastContext';
 import {
   SHIPMENT_STATUSES,
+  type Coordinates,
   type Shipment,
+  type ShipmentRouteRecommendation,
   type ShipmentStatus,
 } from '@/types/shipment';
 import { Button } from '@/components/ui/button';
@@ -33,11 +43,25 @@ interface PersistedTrackingState {
   selectedId: string | null;
   statusFilter: 'All' | ShipmentStatus;
   hubFilter: string;
+  showOptimalRoute: boolean;
 }
 
 function getCityFromOrigin(origin: string, city?: string): string {
   if (city && city.trim()) return city.trim();
   return origin.split(',')[0]?.split('—')[0]?.trim() || origin;
+}
+
+function haversineKm(a: Coordinates, b: Coordinates): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return Math.round(2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)) * 1.18);
 }
 
 export function LiveTrackingPage() {
@@ -50,9 +74,12 @@ export function LiveTrackingPage() {
     simulationBusy,
     triggerSimulateLiveUpdates,
     haltSimulateLiveUpdates,
+    notifyDataChanged,
   } = useAppState();
+  const { toast } = useToast();
   const [searchParams] = useSearchParams();
   const focusParam = searchParams.get('focus');
+  const showOptimalParam = searchParams.get('showOptimal') === '1';
 
   const savedState = useMemo(
     () =>
@@ -60,6 +87,7 @@ export function LiveTrackingPage() {
         selectedId: null,
         statusFilter: 'All',
         hubFilter: 'All',
+        showOptimalRoute: true,
       }),
     []
   );
@@ -78,14 +106,20 @@ export function LiveTrackingPage() {
   const [selectedId, setSelectedId] = useState<string | null>(
     focusParam || savedState.selectedId
   );
+  const [showOptimalRoute, setShowOptimalRoute] = useState<boolean>(
+    showOptimalParam || savedState.showOptimalRoute
+  );
+  const [routeRec, setRouteRec] = useState<ShipmentRouteRecommendation | null>(null);
+  const [applyingRoute, setApplyingRoute] = useState(false);
 
   useEffect(() => {
     writeLocalStorage<PersistedTrackingState>(STORAGE_KEYS.TRACKING, {
       selectedId,
       statusFilter,
       hubFilter,
+      showOptimalRoute,
     });
-  }, [selectedId, statusFilter, hubFilter]);
+  }, [selectedId, statusFilter, hubFilter, showOptimalRoute]);
 
   const loadFleet = useCallback(
     async (silent = false) => {
@@ -181,9 +215,73 @@ export function LiveTrackingPage() {
     );
   }, [visibleShipments, selectedId]);
 
+  // Fetch route optimization recommendation for the selected delivery
+  useEffect(() => {
+    if (!selectedShipment || selectedShipment.status === 'Delivered') {
+      setRouteRec(null);
+      return;
+    }
+    let active = true;
+    void fetchOptimizerOverview(selectedShipment.shipmentId)
+      .then((res) => {
+        if (!active) return;
+        const match = res.routeOptimizer.recommendations.find(
+          (r) => r.shipmentId === selectedShipment.shipmentId
+        );
+        setRouteRec(match ?? null);
+      })
+      .catch(() => {
+        if (active) setRouteRec(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedShipment?.shipmentId, selectedShipment?.status, lastMutationVersion]);
+
+  const routeProgress = useMemo(() => {
+    if (!selectedShipment) return { pct: 0, remainingKm: 0, coveredKm: 0 };
+    if (selectedShipment.status === 'Delivered') {
+      const total = selectedShipment.distanceKm || 0;
+      return { pct: 100, remainingKm: 0, coveredKm: total };
+    }
+    const covered = haversineKm(
+      selectedShipment.originCoordinates,
+      selectedShipment.currentCoordinates
+    );
+    const remaining = haversineKm(
+      selectedShipment.currentCoordinates,
+      selectedShipment.destinationCoordinates
+    );
+    const total = Math.max(1, covered + remaining);
+    const pct = Math.min(98, Math.max(0, Math.round((covered / total) * 100)));
+    return { pct, remainingKm: remaining, coveredKm: covered };
+  }, [selectedShipment]);
+
   const isSelectedSimulated =
     Boolean(simulationState.running) &&
     selectedShipment?.shipmentId === simulationState.shipmentId;
+
+  const handleApplyOptimalRoute = async () => {
+    if (!selectedShipment) return;
+    setApplyingRoute(true);
+    try {
+      const res = await applyRouteOptimization(selectedShipment.shipmentId);
+      toast({
+        variant: 'success',
+        title: `Route updated (${res.shipment.shipmentId})`,
+        description: `${res.recommendation.routeStrategy} applied and logged to Reports.`,
+      });
+      notifyDataChanged();
+    } catch (err) {
+      toast({
+        variant: 'error',
+        title: 'Route update failed',
+        description: err instanceof Error ? err.message : 'Unable to apply optimal route.',
+      });
+    } finally {
+      setApplyingRoute(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -222,7 +320,7 @@ export function LiveTrackingPage() {
 
   return (
     <div className="space-y-5">
-      {/* Control Strip: Status + Start Hub Filter + Simulator */}
+      {/* Control Strip: Status + Start Hub Filter + Live Tracking Simulator */}
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 shadow-card lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           {(['All', ...SHIPMENT_STATUSES] as const).map((status) => (
@@ -256,6 +354,19 @@ export function LiveTrackingPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowOptimalRoute((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              showOptimalRoute
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                : 'border-border bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Route className="h-3.5 w-3.5" />
+            {showOptimalRoute ? 'Optimal Route: Shown' : 'Show Optimal Route'}
+          </button>
+
           {simulationState.running ? (
             <Button
               size="sm"
@@ -264,16 +375,17 @@ export function LiveTrackingPage() {
               onClick={() => void haltSimulateLiveUpdates()}
             >
               <Square className="h-3.5 w-3.5" />
-              Stop Simulation ({simulationState.shipmentId})
+              Stop Live Track ({simulationState.shipmentId})
             </Button>
           ) : (
             <Button
               size="sm"
-              disabled={simulationBusy}
+              disabled={simulationBusy || !eligibleSimTarget}
               onClick={() => void triggerSimulateLiveUpdates(eligibleSimTarget)}
+              title="Stream real-time GPS checkpoints for the selected delivery"
             >
               <Play className="h-3.5 w-3.5" />
-              Simulate Live Updates
+              Track Selected Live
             </Button>
           )}
 
@@ -284,29 +396,49 @@ export function LiveTrackingPage() {
         </div>
       </div>
 
-      {/* Selected Route Summary Strip */}
+      {/* Selected Delivery Summary + Real-time Progress Bar */}
       {selectedShipment && (
-        <div className="flex flex-col gap-2 rounded-xl border border-blue-200/80 bg-blue-50/60 px-4 py-2.5 text-xs text-slate-800 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 font-mono font-bold text-primary">
-              <Database className="h-3.5 w-3.5" />
-              {selectedShipment.shipmentId}
+        <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3.5 text-xs text-slate-800 space-y-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono font-bold text-primary">
+                <Database className="h-3.5 w-3.5" />
+                {selectedShipment.shipmentId}
+              </span>
+              <span className="font-semibold text-slate-900">{selectedShipment.origin}</span>
+              <ArrowRight className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span className="font-semibold text-emerald-700">{selectedShipment.destination}</span>
+            </div>
+            <span className="text-[11px] text-slate-600">
+              {routeProgress.pct}% complete &bull;{' '}
+              {selectedShipment.status === 'Delivered'
+                ? 'Arrived at destination'
+                : `${formatKm(routeProgress.remainingKm)} remaining`}{' '}
+              &bull; <strong>{socketConnected ? 'Real-Time Sync Active' : 'Local Cache'}</strong>
             </span>
-            <span className="font-semibold text-slate-900">{selectedShipment.origin}</span>
-            <ArrowRight className="h-3.5 w-3.5 text-primary shrink-0" />
-            <span className="font-semibold text-emerald-700">{selectedShipment.destination}</span>
           </div>
-          <span className="text-[11px] text-slate-600">
-            Map displays selected hub route only &bull;{' '}
-            <strong>{socketConnected ? 'Socket.IO Live' : 'SQLite3 + Local Storage'}</strong>
-          </span>
+
+          <div className="h-2 w-full overflow-hidden rounded-full bg-white border border-blue-100">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                selectedShipment.status === 'Missing'
+                  ? 'bg-red-600'
+                  : selectedShipment.status === 'Delayed'
+                    ? 'bg-amber-500'
+                    : selectedShipment.status === 'Delivered'
+                      ? 'bg-emerald-600'
+                      : 'bg-blue-600'
+              }`}
+              style={{ width: `${Math.max(4, routeProgress.pct)}%` }}
+            />
+          </div>
         </div>
       )}
 
       {visibleShipments.length === 0 ? (
         <EmptyState
           icon={Radio}
-          title="No shipments match this filter"
+          title="No deliveries match this filter"
           description="Select another status or start hub filter to view a route on the map."
           actionLabel="Reset Filters"
           onAction={() => {
@@ -316,15 +448,15 @@ export function LiveTrackingPage() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left Column: Fleet Selector + Real-time Socket Feed */}
+          {/* Left Column: Select Delivery + Live Event Stream */}
           <div className="lg:col-span-4 space-y-5">
             <Card className="flex flex-col max-h-[420px]">
               <CardHeader className="pb-3 border-b border-border/80">
                 <CardTitle className="flex items-center justify-between text-sm">
-                  <span>Select Hub Route ({visibleShipments.length})</span>
+                  <span>Select Delivery ({visibleShipments.length})</span>
                   <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
                     <Radio className="h-3.5 w-3.5" />
-                    Single Route View
+                    Single Route Map
                   </span>
                 </CardTitle>
               </CardHeader>
@@ -361,7 +493,7 @@ export function LiveTrackingPage() {
                           {s.distanceKm ? formatKm(s.distanceKm) : s.supplierName}
                         </span>
                         <span className="font-semibold text-amber-700">
-                          {isSimRow ? 'LIVE ROUTE' : s.supplierName}
+                          {isSimRow ? 'LIVE TRACKING' : s.supplierName}
                         </span>
                       </div>
                     </button>
@@ -375,16 +507,16 @@ export function LiveTrackingPage() {
               <CardHeader className="pb-2.5">
                 <CardTitle className="flex items-center gap-2 text-sm">
                   <Activity className="h-4 w-4 text-primary" />
-                  Live Telemetry Feed
+                  Live Updates Feed
                 </CardTitle>
                 <CardDescription>
-                  Real-time route updates synced with SQLite3
+                  Real-time position &amp; status events saved to SQLite3
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-2 max-h-[240px] overflow-y-auto">
                 {liveFeed.length === 0 ? (
                   <p className="py-4 text-center text-xs text-muted-foreground">
-                    No live events in this session yet.
+                    Click &ldquo;Track Selected Live&rdquo; above to watch live route updates.
                   </p>
                 ) : (
                   liveFeed.map((item) => (
@@ -408,14 +540,61 @@ export function LiveTrackingPage() {
             </Card>
           </div>
 
-          {/* Right Column: Interactive Selected-Route Map + Telemetry Inspector + Tracking Timeline */}
+          {/* Right Column: Selected Delivery Real-Time Map + Optimizer Suggestion + Timeline */}
           <div className="lg:col-span-8 space-y-5">
             <ShipmentMap
               shipments={visibleShipments}
               selectedShipmentId={selectedShipment?.shipmentId}
               onSelectShipment={(id) => setSelectedId(id)}
+              recommendedWaypoints={routeRec?.waypoints ?? null}
+              showRecommendedRoute={showOptimalRoute}
               heightClassName="h-[420px] lg:h-[440px]"
             />
+
+            {/* Route Optimizer Recommendation for Selected Delivery */}
+            {routeRec && (
+              <Card
+                className={
+                  routeRec.routeStrategy === 'Direct Express Corridor'
+                    ? 'border-emerald-200 bg-emerald-50/40'
+                    : 'border-amber-200 bg-amber-50/50'
+                }
+              >
+                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-1 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 font-bold text-slate-900">
+                        <Route className="h-3.5 w-3.5 text-emerald-700" />
+                        Recommended Route: {routeRec.routeStrategy}
+                      </span>
+                      {routeRec.timeSavedMinutes > 0 && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          Saves ~{routeRec.timeSavedMinutes} min
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-700">{routeRec.reason}</p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {routeRec.routeStrategy !== 'Direct Express Corridor' ? (
+                      <Button
+                        size="sm"
+                        disabled={applyingRoute}
+                        onClick={() => void handleApplyOptimalRoute()}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {applyingRoute ? 'Applying...' : 'Apply Optimal Route'}
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="outline" asChild>
+                        <Link to="/optimizer">View All Routes</Link>
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
 
             {selectedShipment && (
               <>
@@ -431,7 +610,7 @@ export function LiveTrackingPage() {
                           <DelayRiskBadge risk={selectedShipment.delayRisk} />
                           {isSelectedSimulated && (
                             <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                              SIMULATION ACTIVE
+                              LIVE SIMULATION ACTIVE
                             </span>
                           )}
                         </div>
@@ -473,7 +652,7 @@ export function LiveTrackingPage() {
                         />
                         <div>
                           <span className="text-muted-foreground">
-                            Current {isSelectedSimulated ? '(Simulated)' : '(SQLite3)'}
+                            Current {isSelectedSimulated ? '(Live Telemetry)' : '(SQLite3)'}
                           </span>
                           <p className="font-mono text-[11px] font-semibold text-slate-900">
                             {selectedShipment.currentCoordinates.lat.toFixed(4)},{' '}

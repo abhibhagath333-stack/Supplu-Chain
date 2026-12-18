@@ -80,6 +80,9 @@ export const updateStatusSchema = z.object({
   currentCoordinates: coordinatesSchema.optional(),
   notes: z.string().trim().max(500).optional(),
   delayRisk: z.enum(DELAY_RISK_LEVELS).optional(),
+  receiverName: z.string().trim().max(150).optional(),
+  receiverContact: z.string().trim().max(80).optional(),
+  receiverNotes: z.string().trim().max(300).optional(),
 });
 
 export const updateLocationSchema = z.object({

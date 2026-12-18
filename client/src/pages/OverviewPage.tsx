@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Globe,
   Handshake,
@@ -16,6 +17,7 @@ import {
   Route,
   Square,
   Truck,
+  Warehouse,
 } from 'lucide-react';
 import {
   Bar,
@@ -250,13 +252,25 @@ export function OverviewPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold tracking-wider text-blue-800">
             <Globe className="h-3.5 w-3.5" />
-            INDIA LOGISTICS NETWORK
+            UNIFIED SUPPLY CHAIN CONTROL
           </span>
           <span className="text-xs text-muted-foreground">
-            All metrics calculated live from SQLite3 (IST · INR · km)
+            Live SQLite3 + Local Storage (IST · INR · km)
           </span>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/optimizer">
+              <Route className="h-3.5 w-3.5 text-primary" />
+              Route Optimizer
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/reports">
+              <ClipboardCheck className="h-3.5 w-3.5 text-emerald-600" />
+              Reports
+            </Link>
+          </Button>
           {simulationState.running ? (
             <Button
               size="sm"
@@ -662,12 +676,20 @@ export function OverviewPage() {
                   Measure how each supplier delivers &bull; Know which suppliers to trust
                 </CardDescription>
               </div>
-              <Button variant="outline" size="sm" asChild>
-                <Link to="/suppliers">
-                  Open Scorecard
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" asChild>
+                  <Link to="/inventory-predictor">
+                    <Warehouse className="h-3.5 w-3.5 text-amber-600" />
+                    Smart Warehouse
+                  </Link>
+                </Button>
+                <Button variant="outline" size="sm" asChild>
+                  <Link to="/suppliers">
+                    Open Scorecard
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              </div>
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

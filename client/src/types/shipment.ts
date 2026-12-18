@@ -296,6 +296,9 @@ export interface UpdateShipmentStatusPayload {
   currentCoordinates?: Coordinates;
   notes?: string;
   delayRisk?: DelayRiskLevel;
+  receiverName?: string;
+  receiverContact?: string;
+  receiverNotes?: string;
 }
 
 export interface SimulationState {
@@ -388,6 +391,111 @@ export interface SupplierScorecardResponse {
     avgReliabilityScore: number;
     topPerformer: string | null;
     mostReliable: string | null;
+  };
+  generatedAt: string;
+}
+
+export type ReportType =
+  | 'delivery_pod'
+  | 'awaiting_receipt'
+  | 'confirmed_receipt'
+  | 'warehouse_alert'
+  | 'route_optimization';
+
+export interface ReportRecord {
+  _id: string;
+  reportId: string;
+  reportType: ReportType;
+  title: string;
+  summary: string;
+  status: 'Pending Confirmation' | 'Confirmed' | 'Recorded';
+  shipmentId: string | null;
+  productId: string | null;
+  warehouse: string | null;
+  supplierName: string | null;
+  quantity: number | null;
+  quantityUnit: string | null;
+  estimatedValueInr: number | null;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReportsSummary {
+  totalReports: number;
+  deliveryPodCount: number;
+  awaitingReceiptCount: number;
+  confirmedReceiptCount: number;
+  warehouseAlertCount: number;
+  routeOptimizationCount: number;
+}
+
+export interface RouteWaypoint {
+  city: string;
+  label: string;
+  coordinates: Coordinates;
+  role: 'start' | 'relay' | 'destination';
+}
+
+export interface ShipmentRouteRecommendation {
+  shipmentId: string;
+  productName: string;
+  status: ShipmentStatus;
+  supplierName: string;
+  origin: string;
+  destination: string;
+  currentDistanceKm: number;
+  recommendedDistanceKm: number;
+  distanceDeltaKm: number;
+  estimatedDirectHours: number;
+  estimatedRecommendedHours: number;
+  timeSavedMinutes: number;
+  routeStrategy: 'Direct Express Corridor' | 'Hub Relay Reroute' | 'Backup Supplier Dispatch';
+  corridorRiskScore: number;
+  confidencePct: number;
+  reason: string;
+  waypoints: RouteWaypoint[];
+}
+
+export interface WarehouseMonitorActionItem {
+  productId: string;
+  productName: string;
+  sku: string;
+  warehouse: string;
+  city: string;
+  riskStatus: string;
+  availableStock: number;
+  reorderPoint: number;
+  daysRemaining: number | null;
+  incomingStock: number;
+  recommendedQty: number;
+  estimatedCostInr: number;
+  recommendedSourceHub: string;
+  recommendedSourceCityKey: string;
+  distanceKm: number;
+  autoActionStatus: 'Ready for Auto-Restock' | 'Replenishment In Pipeline' | 'Monitor Only';
+}
+
+export interface SmartOptimizerOverview {
+  smartWarehouse: {
+    totalSkusMonitored: number;
+    skusNeedingAction: number;
+    autoRestockEligibleCount: number;
+    inPipelineCount: number;
+    items: WarehouseMonitorActionItem[];
+  };
+  routeOptimizer: {
+    activeShipmentsAnalyzed: number;
+    rerouteCandidatesCount: number;
+    totalPotentialTimeSavedMinutes: number;
+    recommendations: ShipmentRouteRecommendation[];
+  };
+  checkpointIntegration: {
+    shipmentsTracked: number;
+    suppliersEvaluated: number;
+    warehousesMonitored: number;
+    activeExceptions: number;
+    pendingReceiptReports: number;
   };
   generatedAt: string;
 }

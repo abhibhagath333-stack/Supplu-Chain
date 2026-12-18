@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CalendarClock,
   CheckCircle2,
+  Download,
   Package,
   Radio,
   Truck,
@@ -14,6 +15,13 @@ import {
   fetchShipmentById,
   updateShipmentStatus,
 } from '@/lib/api';
+import {
+  buildDeliveryReportFromShipment,
+  buildSingleReportFromReceipt,
+  downloadReportCsv,
+  downloadReportPdf,
+  extractReportDeliveryMeta,
+} from '@/lib/reportExport';
 import { formatDateTime, formatInr, formatKm, formatNumber } from '@/lib/utils';
 import { useAppState } from '@/context/AppStateContext';
 import { useToast } from '@/context/ToastContext';
@@ -21,11 +29,19 @@ import {
   DELAY_RISK_LEVELS,
   SHIPMENT_STATUSES,
   type DelayRiskLevel,
+  type ReportRecord,
   type Shipment,
   type ShipmentStatus,
 } from '@/types/shipment';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBanner } from '@/components/shared/StatePanels';
@@ -52,7 +68,10 @@ export function ShipmentDetailPage() {
   const [nextRisk, setNextRisk] = useState<DelayRiskLevel>('Low');
   const [locationNote, setLocationNote] = useState('');
   const [notes, setNotes] = useState('');
+  const [receiverName, setReceiverName] = useState('Warehouse Receiving Lead');
+  const [receiverContact, setReceiverContact] = useState('+91-80-4090-1200');
   const [savingStatus, setSavingStatus] = useState(false);
+  const [confirmedReport, setConfirmedReport] = useState<ReportRecord | null>(null);
 
   const loadShipment = useCallback(
     async (silent = false) => {
@@ -64,7 +83,10 @@ export function ShipmentDetailPage() {
         setShipment(data);
         setNextStatus(data.status);
         setNextRisk(data.delayRisk);
-        setLocationNote(data.origin);
+        setLocationNote(data.status === 'Delivered' ? data.destination : data.origin);
+        if (data.targetWarehouse) {
+          setReceiverName(`${data.targetWarehouse} — Receiving Lead`);
+        }
       } catch (err) {
         if (err instanceof ApiError) {
           setError({ message: err.message, code: err.code });
@@ -91,16 +113,38 @@ export function ShipmentDetailPage() {
       const updated = await updateShipmentStatus(shipment.shipmentId, {
         status: nextStatus,
         delayRisk: nextRisk,
-        location: locationNote.trim() || shipment.origin,
+        location:
+          locationNote.trim() ||
+          (nextStatus === 'Delivered' ? shipment.destination : shipment.origin),
         notes: notes.trim() || `Status transitioned to ${nextStatus}.`,
+        ...(nextStatus === 'Delivered'
+          ? {
+              receiverName: receiverName.trim() || 'Destination Receiving Desk',
+              receiverContact: receiverContact.trim() || '+91-80-4090-1200',
+              receiverNotes: notes.trim() || 'Delivered and signed at destination bay.',
+            }
+          : {}),
       });
       setShipment(updated);
       setNotes('');
       notifyDataChanged();
+      if (updated.status === 'Delivered') {
+        setConfirmedReport(
+          buildDeliveryReportFromShipment(updated, {
+            receiverName: receiverName.trim(),
+            receiverContact: receiverContact.trim(),
+            receiverNotes: notes.trim() || 'Delivered and signed at destination bay.',
+            deliveryAddress: locationNote.trim() || updated.destination,
+          })
+        );
+      }
       toast({
         variant: 'success',
         title: `Updated ${updated.shipmentId}`,
-        description: `Status changed to ${updated.status}.`,
+        description:
+          updated.status === 'Delivered'
+            ? 'Delivered! Report generated with delivery time, address & receiver data.'
+            : `Status changed to ${updated.status}.`,
       });
     } catch (err) {
       toast({
@@ -183,10 +227,28 @@ export function ShipmentDetailPage() {
                     );
                     setShipment(res.shipment);
                     notifyDataChanged();
+                    setConfirmedReport(
+                      buildSingleReportFromReceipt({
+                        shipmentId: res.shipment.shipmentId,
+                        productId: res.inventory.productId,
+                        productName: res.inventory.productName,
+                        sku: res.inventory.sku,
+                        warehouse: res.inventory.warehouse,
+                        supplierName: res.shipment.supplierName,
+                        quantity: res.shipment.quantity,
+                        quantityUnit: res.inventory.quantityUnit,
+                        estimatedValueInr: res.shipment.estimatedValueInr,
+                        originAddress: res.shipment.origin,
+                        deliveryAddress: res.shipment.destination,
+                        deliveredAt: res.shipment.actualDelivery ?? new Date().toISOString(),
+                        receivedBy: receiverName.trim() || 'Warehouse Receiving Lead',
+                        receiverContact: receiverContact.trim() || '+91-80-4090-1200',
+                      })
+                    );
                     toast({
                       variant: 'success',
                       title: 'Inventory receipt confirmed',
-                      description: `Added +${res.shipment.quantity} units to ${res.inventory.warehouse}.`,
+                      description: `Added +${res.shipment.quantity} units to ${res.inventory.warehouse}. Report ready to download.`,
                     });
                   } catch (err) {
                     toast({
@@ -262,6 +324,54 @@ export function ShipmentDetailPage() {
               </div>
             </CardContent>
           </Card>
+
+          {/* Delivered Proof & Receiver Report Card */}
+          {shipment.status === 'Delivered' && (() => {
+            const delRep = buildDeliveryReportFromShipment(shipment);
+            const delMeta = extractReportDeliveryMeta(delRep);
+            return (
+              <Card className="border-emerald-200 bg-emerald-50/40">
+                <CardHeader className="pb-3 flex flex-row items-center justify-between">
+                  <div>
+                    <CardTitle className="flex items-center gap-2 text-emerald-950">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      Delivery Report (Time &bull; Address &bull; Receiver)
+                    </CardTitle>
+                    <CardDescription>
+                      Automatically generated upon delivery &bull; stored in Reports
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={() => downloadReportCsv(delRep)}>
+                      <Download className="h-3.5 w-3.5" />
+                      Download CSV
+                    </Button>
+                    <Button size="sm" onClick={() => downloadReportPdf(delRep)}>
+                      <Download className="h-3.5 w-3.5" />
+                      Download PDF
+                    </Button>
+                  </div>
+                </CardHeader>
+                <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+                  <div className="rounded-lg border border-emerald-200 bg-white p-3">
+                    <span className="text-muted-foreground">Delivery Time (IST)</span>
+                    <p className="mt-1 font-semibold text-slate-900">
+                      {formatDateTime(delMeta.deliveredAt)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-emerald-200 bg-white p-3">
+                    <span className="text-muted-foreground">Delivery Address</span>
+                    <p className="mt-1 font-semibold text-slate-900">{delMeta.deliveryAddress}</p>
+                  </div>
+                  <div className="rounded-lg border border-emerald-200 bg-white p-3">
+                    <span className="text-muted-foreground">Receiver Data</span>
+                    <p className="mt-1 font-semibold text-slate-900">{delMeta.receiverName}</p>
+                    <p className="text-[11px] text-muted-foreground">{delMeta.receiverContact}</p>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })()}
 
           <Card>
             <CardHeader className="pb-3">
@@ -377,14 +487,42 @@ export function ShipmentDetailPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-700">Checkpoint Location</label>
+                  <label className="text-xs font-medium text-slate-700">
+                    {nextStatus === 'Delivered' ? 'Delivery Address / Bay' : 'Checkpoint Location'}
+                  </label>
                   <Input
                     value={locationNote}
                     onChange={(e) => setLocationNote(e.target.value)}
-                    placeholder="e.g. Allentown I-476 Relay"
+                    placeholder={
+                      nextStatus === 'Delivered'
+                        ? shipment.destination
+                        : 'e.g. Pune Expressway Relay'
+                    }
                     required
                   />
                 </div>
+
+                {nextStatus === 'Delivered' && (
+                  <div className="grid grid-cols-1 gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-700">Receiver Name</label>
+                      <Input
+                        value={receiverName}
+                        onChange={(e) => setReceiverName(e.target.value)}
+                        placeholder="e.g. Rajesh Nair"
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-700">Receiver Contact</label>
+                      <Input
+                        value={receiverContact}
+                        onChange={(e) => setReceiverContact(e.target.value)}
+                        placeholder="+91-98..."
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-700">Dispatch Notes</label>
@@ -415,6 +553,73 @@ export function ShipmentDetailPage() {
           </Card>
         </div>
       </div>
+
+      <Dialog
+        open={Boolean(confirmedReport)}
+        onOpenChange={(open) => !open && setConfirmedReport(null)}
+      >
+        <DialogContent className="max-w-lg">
+          {confirmedReport && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                  Receipt Confirmed — Download Report
+                </DialogTitle>
+                <DialogDescription>
+                  {confirmedReport.reportId} is stored in the Reports section and ready to
+                  download.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3 text-xs">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                  <p className="font-semibold text-emerald-950">{confirmedReport.title}</p>
+                  <p className="mt-1 text-emerald-900">{confirmedReport.summary}</p>
+                </div>
+                {(() => {
+                  const meta = extractReportDeliveryMeta(confirmedReport);
+                  return (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div className="rounded-lg border border-border bg-slate-50 p-2.5">
+                        <span className="text-muted-foreground">Delivery Time</span>
+                        <p className="mt-0.5 font-semibold text-slate-900">
+                          {formatDateTime(meta.deliveredAt)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-slate-50 p-2.5">
+                        <span className="text-muted-foreground">Delivery Address</span>
+                        <p className="mt-0.5 font-semibold text-slate-900">
+                          {meta.deliveryAddress}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-slate-50 p-2.5">
+                        <span className="text-muted-foreground">Receiver Data</span>
+                        <p className="mt-0.5 font-semibold text-slate-900">{meta.receiverName}</p>
+                        <p className="text-[11px] text-muted-foreground">{meta.receiverContact}</p>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <Button variant="outline" asChild>
+                  <Link to="/reports" onClick={() => setConfirmedReport(null)}>
+                    Open Reports
+                  </Link>
+                </Button>
+                <Button variant="outline" onClick={() => downloadReportCsv(confirmedReport)}>
+                  <Download className="h-3.5 w-3.5" />
+                  Download CSV
+                </Button>
+                <Button onClick={() => downloadReportPdf(confirmedReport)}>
+                  <Download className="h-3.5 w-3.5" />
+                  Download PDF
+                </Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

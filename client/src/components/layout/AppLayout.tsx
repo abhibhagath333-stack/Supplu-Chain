@@ -6,12 +6,14 @@ import {
   Bot,
   Boxes,
   ChevronDown,
+  FileText,
   Handshake,
   LayoutDashboard,
   Menu,
   PackageCheck,
   Radar,
   Radio,
+  Route as RouteIcon,
   Search,
   Settings,
   Truck,
@@ -37,7 +39,9 @@ const NAV_ITEMS = [
   { label: 'Shipments', to: '/shipments', icon: Truck },
   { label: 'Live Tracking', to: '/live-tracking', icon: Radar },
   { label: 'Supplier Scorecard', to: '/suppliers', icon: Handshake },
-  { label: 'Inventory Predictor', to: '/inventory-predictor', icon: Boxes },
+  { label: 'Smart Warehouse', to: '/inventory-predictor', icon: Boxes },
+  { label: 'Route Optimizer', to: '/optimizer', icon: RouteIcon },
+  { label: 'Reports', to: '/reports', icon: FileText },
   { label: 'Exceptions', to: '/exceptions', icon: AlertTriangle },
   { label: 'Settings', to: '/settings', icon: Settings },
 ];
@@ -45,31 +49,39 @@ const NAV_ITEMS = [
 const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   '/': {
     title: 'Supply Chain Overview',
-    subtitle: 'INDIA LOGISTICS NETWORK — Real-time KPIs, corridors & exception alerts',
+    subtitle: 'All 4 checkpoints connected — Shipments, Suppliers, Smart Warehouse & Route Optimizer',
   },
   '/shipments': {
-    title: 'Shipment Management',
-    subtitle: 'INDIA LOGISTICS NETWORK — Search, filter, register & manage manifests',
+    title: 'Deliveries & Shipments',
+    subtitle: 'Create, search, update status & manage paper delivery manifests',
   },
   '/live-tracking': {
-    title: 'Live Fleet Tracking',
-    subtitle: 'INDIA LOGISTICS NETWORK — Selected hub start-to-destination route visibility',
+    title: 'Live Delivery Tracking',
+    subtitle: 'Real-time map tracking for your selected delivery from start hub to destination',
   },
   '/suppliers': {
     title: 'The Supplier Scorecard',
-    subtitle: 'Analyse supplier performance and reliability across delivery routes',
+    subtitle: 'Performance (how each supplier delivers) & Reliability (who to trust)',
   },
   '/inventory-predictor': {
-    title: 'Inventory Predictor',
-    subtitle: 'INDIA LOGISTICS NETWORK — Shortage forecasts, ROP & restock recommendations',
+    title: 'Smart Warehouse',
+    subtitle: 'Automatic stock monitoring, shortage alerts & restock recommendations',
+  },
+  '/optimizer': {
+    title: 'Supply Chain Optimizer',
+    subtitle: 'Automatic warehouse restocking & efficient delivery route recommendations',
+  },
+  '/reports': {
+    title: 'Operations & Receipt Reports',
+    subtitle: 'Delivered replenishments awaiting confirmation, confirmed receipts & optimizer logs',
   },
   '/exceptions': {
     title: 'Exception Alerts',
-    subtitle: 'INDIA LOGISTICS NETWORK — Delayed, missing & high-risk shipments',
+    subtitle: 'Delayed, missing & high-risk deliveries needing attention',
   },
   '/settings': {
     title: 'System & Settings',
-    subtitle: 'INDIA LOGISTICS NETWORK — SQLite3, Local Storage & app preferences',
+    subtitle: 'SQLite3 storage, browser Local Storage & app preferences',
   },
 };
 
@@ -223,7 +235,7 @@ export function AppLayout() {
               className="h-9 gap-1.5 border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:border-primary hover:text-primary"
             >
               <Bot className="h-4 w-4 text-primary" />
-              <span className="hidden sm:inline">Ops Assistant</span>
+              <span className="hidden sm:inline">Assistant</span>
             </Button>
 
             {/* Notification Indicator */}

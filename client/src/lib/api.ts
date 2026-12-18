@@ -6,9 +6,13 @@ import type {
   HighRiskShipmentItem,
   OverviewAnalytics,
   PaginationMeta,
+  ReportRecord,
+  ReportsSummary,
   Shipment,
+  ShipmentRouteRecommendation,
   ShipmentStatus,
   SimulationState,
+  SmartOptimizerOverview,
   SupplierScorecardResponse,
   SupplyAlert,
   UpdateShipmentPayload,
@@ -399,14 +403,88 @@ export async function createReplenishmentOrder(payload: {
 
 export async function confirmReplenishmentReceipt(
   shipmentId: string,
-  receivedBy = 'Warehouse Receiving Desk'
+  receivedBy = 'Warehouse Receiving Desk',
+  extra?: {
+    receiverContact?: string;
+    receiverNotes?: string;
+    deliveryAddress?: string;
+  }
 ): Promise<{ shipment: Shipment; inventory: InventoryItemRecord }> {
   const res = await requestJson<{
     success: boolean;
     data: { shipment: Shipment; inventory: InventoryItemRecord };
   }>('/api/inventory/replenishments/confirm-receipt', {
     method: 'POST',
-    body: JSON.stringify({ shipmentId, receivedBy }),
+    body: JSON.stringify({
+      shipmentId,
+      receivedBy,
+      ...(extra || {}),
+    }),
+  });
+  return res.data;
+}
+
+// ==========================================
+// Checkpoint 4: Reports & Smart Optimizer APIs
+// ==========================================
+
+export async function fetchReports(params?: {
+  reportType?: string;
+  status?: string;
+}): Promise<{ reports: ReportRecord[]; summary: ReportsSummary }> {
+  const qs = new URLSearchParams();
+  if (params?.reportType && params.reportType !== 'All') qs.set('reportType', params.reportType);
+  if (params?.status && params.status !== 'All') qs.set('status', params.status);
+  const query = qs.toString();
+
+  const res = await requestJson<{
+    success: boolean;
+    data: ReportRecord[];
+    summary: ReportsSummary;
+  }>(`/api/reports${query ? `?${query}` : ''}`);
+
+  return { reports: res.data, summary: res.summary };
+}
+
+export async function fetchOptimizerOverview(
+  shipmentId?: string
+): Promise<SmartOptimizerOverview> {
+  const query = shipmentId ? `?shipmentId=${encodeURIComponent(shipmentId)}` : '';
+  const res = await requestJson<{ success: boolean; data: SmartOptimizerOverview }>(
+    `/api/optimizer/overview${query}`
+  );
+  return res.data;
+}
+
+export async function triggerAutoReplenish(productIds?: string[]): Promise<{
+  createdShipments: Shipment[];
+  skippedCount: number;
+  reportId: string;
+}> {
+  const res = await requestJson<{
+    success: boolean;
+    data: { createdShipments: Shipment[]; skippedCount: number; reportId: string };
+  }>('/api/optimizer/auto-replenish', {
+    method: 'POST',
+    body: JSON.stringify(productIds ? { productIds } : {}),
+  });
+  return res.data;
+}
+
+export async function applyRouteOptimization(shipmentId: string): Promise<{
+  shipment: Shipment;
+  recommendation: ShipmentRouteRecommendation;
+  reportId: string;
+}> {
+  const res = await requestJson<{
+    success: boolean;
+    data: {
+      shipment: Shipment;
+      recommendation: ShipmentRouteRecommendation;
+      reportId: string;
+    };
+  }>(`/api/optimizer/routes/${encodeURIComponent(shipmentId)}/apply`, {
+    method: 'POST',
   });
   return res.data;
 }

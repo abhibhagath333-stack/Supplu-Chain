@@ -216,6 +216,29 @@ async function initializeSchema(): Promise<void> {
 
     CREATE INDEX IF NOT EXISTS idx_exception_status ON exception_records(status);
     CREATE INDEX IF NOT EXISTS idx_exception_shipment ON exception_records(shipmentId);
+
+    CREATE TABLE IF NOT EXISTS reports (
+      _id TEXT PRIMARY KEY,
+      reportId TEXT NOT NULL UNIQUE,
+      reportType TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending Confirmation',
+      shipmentId TEXT,
+      productId TEXT,
+      warehouse TEXT,
+      supplierName TEXT,
+      quantity INTEGER,
+      quantityUnit TEXT,
+      estimatedValueInr REAL,
+      payload TEXT NOT NULL,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reports_type ON reports(reportType);
+    CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status);
+    CREATE INDEX IF NOT EXISTS idx_reports_shipment ON reports(shipmentId);
   `);
 }
 

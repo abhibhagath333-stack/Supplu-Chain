@@ -13,6 +13,7 @@ import {
   generateIndianSeedShipments,
 } from './seedShipments.js';
 import { generateIndianSeedInventory } from './seedInventory.js';
+import { syncPendingReceiptReports } from '../services/reportService.js';
 
 export interface SeedExecutionSummary {
   removedLegacyUsRecords: number;
@@ -84,6 +85,7 @@ export async function seedIndianDemoDataset(options?: {
   }
 
   const preservedUserRecords = await ShipmentModel.countOutsideNamespace(INDIA_DEMO_NAMESPACE);
+  await syncPendingReceiptReports();
 
   return {
     removedLegacyUsRecords,

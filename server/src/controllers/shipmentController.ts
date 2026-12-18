@@ -14,6 +14,7 @@ import {
   calculateShipmentRiskScore,
 } from '../services/riskScoringService.js';
 import { syncInventoryForShipment } from '../services/inventorySyncService.js';
+import { upsertDeliveredShipmentReport } from '../services/reportService.js';
 import {
   emitInventoryEvent,
   emitShipmentEvent,
@@ -211,6 +212,10 @@ export async function createShipment(
       await syncInventoryForShipment(created, io, 'shipment_sync');
     }
 
+    if (created.status === 'Delivered') {
+      await upsertDeliveredShipmentReport(created);
+    }
+
     res.status(201).json({
       success: true,
       message: `Shipment ${created.shipmentId} created.`,
@@ -308,6 +313,10 @@ export async function updateShipment(
       await syncInventoryForShipment(savedObj, io, 'shipment_sync');
     }
 
+    if (savedObj.status === 'Delivered') {
+      await upsertDeliveredShipmentReport(savedObj);
+    }
+
     res.status(200).json({
       success: true,
       message: `Shipment ${savedObj.shipmentId} updated.`,
@@ -326,8 +335,16 @@ export async function updateShipmentStatus(
   try {
     const idParam = getParamId(req);
     const filter = buildIdentifierFilter(idParam);
-    const { status, location, currentCoordinates, notes, delayRisk } =
-      req.body as UpdateStatusInput;
+    const {
+      status,
+      location,
+      currentCoordinates,
+      notes,
+      delayRisk,
+      receiverName,
+      receiverContact,
+      receiverNotes,
+    } = req.body as UpdateStatusInput;
 
     const existing = await ShipmentModel.findByIdentifier(filter);
     if (!existing) {
@@ -396,10 +413,22 @@ export async function updateShipmentStatus(
       await syncInventoryForShipment(savedObj, io, 'shipment_sync');
     }
 
+    let deliveryReport = null;
+    if (savedObj.status === 'Delivered') {
+      deliveryReport = await upsertDeliveredShipmentReport(savedObj, {
+        receiverName,
+        receiverContact,
+        receiverNotes: receiverNotes || notes,
+        deliveryAddress: location || savedObj.destination,
+        receivedAt: savedObj.actualDelivery ?? new Date(),
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: `Shipment ${savedObj.shipmentId} status updated to ${status}.`,
       data: savedObj,
+      deliveryReport,
     });
   } catch (error) {
     next(error);

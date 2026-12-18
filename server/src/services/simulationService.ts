@@ -13,6 +13,7 @@ import {
   type SimulationStateSnapshot,
 } from '../sockets/trackingSocket.js';
 import { syncInventoryForShipment } from './inventorySyncService.js';
+import { upsertDeliveredShipmentReport } from './reportService.js';
 
 interface SimStep {
   kind: 'location' | 'delay' | 'resume' | 'deliver';
@@ -324,6 +325,11 @@ class SimulationService {
         if (savedObj) {
           emitShipmentEvent(io, 'shipment:locationUpdated', savedObj, { source: 'simulator' });
           emitStatusLifecycleEvents(io, savedObj, prevStatus, 'Delivered', 'simulator');
+          await upsertDeliveredShipmentReport(savedObj, {
+            receiverNotes: step.notes,
+            deliveryAddress: savedObj.destination,
+            receivedAt: savedObj.actualDelivery ?? new Date(),
+          });
         }
       }
 

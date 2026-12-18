@@ -65,8 +65,6 @@ export interface ExceptionDashboardResult {
   };
 }
 
-const INACTIVITY_THRESHOLD_HOURS = 2;
-
 export async function runExceptionDetection(options?: {
   severity?: string;
   status?: string;
@@ -101,7 +99,7 @@ export async function runExceptionDetection(options?: {
       });
     }
 
-    if (s.status === 'Delivered') {
+    if (s.status !== 'Delayed' && s.status !== 'Missing') {
       continue;
     }
 
@@ -111,7 +109,6 @@ export async function runExceptionDetection(options?: {
         : null;
     const lastLocation = latestHistory?.location || s.origin;
     const lastUpdated = getLatestActivityTimestamp(s);
-    const inactiveHours = Math.max(0, (now.getTime() - lastUpdated.getTime()) / 3600000);
     const isOverdue = new Date(s.estimatedDelivery).getTime() < now.getTime();
 
     let exceptionType: ExceptionType | null = null;
@@ -127,29 +124,24 @@ export async function runExceptionDetection(options?: {
         'GPS transponder offline or unscheduled geofence departure detected.';
       recommendedAction =
         'Escalate immediately to Fleet Security, contact carrier dispatch, and stage backup paper inventory.';
-    } else if (isOverdue) {
-      exceptionType = 'Overdue Shipment';
-      severity = riskAssessment.score >= 81 || s.priority === 'Critical' ? 'Critical' : 'Warning';
-      const overdueMin = Math.round(
-        (now.getTime() - new Date(s.estimatedDelivery).getTime()) / 60000
-      );
-      reason = `Shipment is ${overdueMin}m past estimated delivery (${latestHistory?.notes || s.status}).`;
-      recommendedAction =
-        'Notify receiving branch of delayed arrival and obtain revised ETA from carrier.';
-    } else if (s.status !== 'Processing' && inactiveHours >= INACTIVITY_THRESHOLD_HOURS) {
-      exceptionType = 'Extended Inactivity';
-      severity = inactiveHours >= 4 ? 'Critical' : 'Warning';
-      reason = `No GPS or checkpoint update received for ${inactiveHours.toFixed(1)} hours (threshold: ${INACTIVITY_THRESHOLD_HOURS}h).`;
-      recommendedAction =
-        'Ping vehicle transponder and confirm driver check-in along active corridor.';
-    } else if (s.status === 'Delayed' || riskAssessment.score >= 61) {
-      exceptionType = 'High-Risk Delivery';
-      severity = riskAssessment.score >= 81 ? 'Critical' : 'Warning';
-      reason =
-        latestHistory?.notes ||
-        `Rule-based risk score reached ${riskAssessment.score}/100 (${riskAssessment.classification}).`;
-      recommendedAction =
-        'Evaluate alternate highway routing and alert destination dock coordinator.';
+    } else if (s.status === 'Delayed') {
+      exceptionType = isOverdue ? 'Overdue Shipment' : 'High-Risk Delivery';
+      severity =
+        riskAssessment.score >= 81 || s.priority === 'Critical' ? 'Critical' : 'Warning';
+      if (isOverdue) {
+        const overdueMin = Math.round(
+          (now.getTime() - new Date(s.estimatedDelivery).getTime()) / 60000
+        );
+        reason = `Delayed and ${overdueMin}m past estimated delivery (${latestHistory?.notes || s.status}).`;
+        recommendedAction =
+          'Notify receiving branch of delayed arrival and obtain revised ETA from carrier.';
+      } else {
+        reason =
+          latestHistory?.notes ||
+          `Shipment marked Delayed (Risk Score ${riskAssessment.score}/100 — ${riskAssessment.classification}).`;
+        recommendedAction =
+          'Evaluate alternate highway routing and alert destination dock coordinator.';
+      }
     }
 
     if (!exceptionType) continue;

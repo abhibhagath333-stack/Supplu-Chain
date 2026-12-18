@@ -92,6 +92,7 @@ export function ExceptionsPage() {
   const [severityFilter, setSeverityFilter] = useState<'All' | 'Critical' | 'Warning'>(
     savedFilters.severityFilter
   );
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Delayed' | 'Missing'>('All');
   const [query, setQuery] = useState(savedFilters.query);
 
   const [loading, setLoading] = useState(cachedAlerts === null);
@@ -146,15 +147,18 @@ export function ExceptionsPage() {
 
   const filteredActive = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return alerts;
-    return alerts.filter(
-      (a) =>
+    return alerts.filter((a) => {
+      if (a.status !== 'Delayed' && a.status !== 'Missing') return false;
+      if (statusFilter !== 'All' && a.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
         a.shipmentId.toLowerCase().includes(q) ||
         a.exceptionType.toLowerCase().includes(q) ||
         a.location.toLowerCase().includes(q) ||
         a.productName.toLowerCase().includes(q)
-    );
-  }, [alerts, query]);
+      );
+    });
+  }, [alerts, query, statusFilter]);
 
   const filteredHighRisk = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -313,7 +317,9 @@ export function ExceptionsPage() {
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)}>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <TabsList className="flex-wrap h-auto">
-            <TabsTrigger value="active">Active Exceptions ({filteredActive.length})</TabsTrigger>
+            <TabsTrigger value="active">
+              Delayed &amp; Missing ({filteredActive.length})
+            </TabsTrigger>
             <TabsTrigger value="high-risk">
               High-Risk Shipments ({filteredHighRisk.length})
             </TabsTrigger>
@@ -324,15 +330,32 @@ export function ExceptionsPage() {
 
           <div className="flex flex-wrap items-center gap-2.5">
             {activeTab === 'active' && (
-              <select
-                value={severityFilter}
-                onChange={(e) => setSeverityFilter(e.target.value as 'All' | 'Critical' | 'Warning')}
-                className="h-9 rounded-lg border border-input bg-white px-3 text-xs font-medium text-slate-700"
-              >
-                <option value="All">All Severities</option>
-                <option value="Critical">Critical Only</option>
-                <option value="Warning">Warning Only</option>
-              </select>
+              <>
+                <select
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as 'All' | 'Delayed' | 'Missing')
+                  }
+                  aria-label="Filter by Delayed or Missing status"
+                  className="h-9 rounded-lg border border-input bg-white px-3 text-xs font-medium text-slate-700"
+                >
+                  <option value="All">Delayed &amp; Missing</option>
+                  <option value="Delayed">Delayed Only</option>
+                  <option value="Missing">Missing Only</option>
+                </select>
+                <select
+                  value={severityFilter}
+                  onChange={(e) =>
+                    setSeverityFilter(e.target.value as 'All' | 'Critical' | 'Warning')
+                  }
+                  aria-label="Filter by severity"
+                  className="h-9 rounded-lg border border-input bg-white px-3 text-xs font-medium text-slate-700"
+                >
+                  <option value="All">All Severities</option>
+                  <option value="Critical">Critical Only</option>
+                  <option value="Warning">Warning Only</option>
+                </select>
+              </>
             )}
 
             <div className="relative w-full sm:w-64">
@@ -356,8 +379,8 @@ export function ExceptionsPage() {
           {filteredActive.length === 0 ? (
             <EmptyState
               icon={CheckCircle2}
-              title="No active exceptions detected"
-              description="Overdue, missing, inactivity, and high-risk delivery rules found zero unresolved exceptions."
+              title="No delayed or missing exceptions"
+              description="Only Delayed and Missing shipments appear here for resolution, and none are currently unresolved."
             />
           ) : (
             filteredActive.map((alert) => (

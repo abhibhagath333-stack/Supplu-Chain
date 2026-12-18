@@ -203,4 +203,78 @@ describe('CHAIN SIGHT Checkpoint 2 — Inventory Predictor & Shipment Integratio
     assert.equal(kochiAfterRestart.status, 200);
     assert.equal(kochiAfterRestart.body.data.currentStock, 660);
   });
+
+  it('TEST 10: Reports API stores delivered (time, address, receiver) and awaiting receipt reports and transitions them on confirmation', async () => {
+    const deliverRes = await request(baseUrl)
+      .patch('/api/shipments/DM-IN-2005/status')
+      .send({
+        status: 'Delivered',
+        location: 'Pune Chakan Industrial Hub — Gate Bay 4, Pune 411001',
+        notes: 'Arrived at Pune warehouse dock.',
+        receiverName: 'Vikram Kulkarni',
+        receiverContact: '+91-98220-55410',
+      });
+    assert.equal(deliverRes.status, 200);
+    assert.ok(deliverRes.body.deliveryReport);
+    assert.equal(deliverRes.body.deliveryReport.payload.receiverName, 'Vikram Kulkarni');
+    assert.equal(deliverRes.body.deliveryReport.payload.receiverContact, '+91-98220-55410');
+    assert.ok(deliverRes.body.deliveryReport.payload.deliveredAt);
+    assert.ok(deliverRes.body.deliveryReport.payload.deliveryAddress.includes('Pune Chakan'));
+
+    const reportsRes = await request(baseUrl).get('/api/reports');
+    assert.equal(reportsRes.status, 200);
+    assert.equal(reportsRes.body.success, true);
+    assert.ok(reportsRes.body.summary.awaitingReceiptCount >= 1);
+    assert.ok(reportsRes.body.summary.deliveryPodCount >= 1);
+
+    const pendingReport = reportsRes.body.data.find(
+      (r: { shipmentId: string; reportType: string }) =>
+        r.shipmentId === 'DM-IN-2005' && r.reportType === 'awaiting_receipt'
+    );
+    assert.ok(pendingReport, 'Expected DM-IN-2005 awaiting_receipt report in /api/reports');
+    assert.equal(pendingReport.status, 'Pending Confirmation');
+
+    const confirmRes = await request(baseUrl)
+      .post('/api/inventory/replenishments/confirm-receipt')
+      .send({
+        shipmentId: 'DM-IN-2005',
+        receivedBy: 'Vikram Kulkarni',
+        receiverContact: '+91-98220-55410',
+        deliveryAddress: 'Pune Chakan Industrial Hub — Gate Bay 4',
+      });
+    assert.equal(confirmRes.status, 200);
+
+    const afterConfirm = await request(baseUrl).get('/api/reports');
+    assert.equal(afterConfirm.status, 200);
+    const confirmedReport = afterConfirm.body.data.find(
+      (r: { shipmentId: string; reportType: string }) =>
+        r.shipmentId === 'DM-IN-2005' && r.reportType === 'confirmed_receipt'
+    );
+    assert.ok(confirmedReport, 'Expected DM-IN-2005 to move to confirmed_receipt');
+    assert.equal(confirmedReport.status, 'Confirmed');
+    assert.equal(confirmedReport.payload.receiverName, 'Vikram Kulkarni');
+    assert.equal(confirmedReport.payload.receiverContact, '+91-98220-55410');
+    assert.ok(confirmedReport.payload.deliveredAt);
+    assert.ok(confirmedReport.payload.deliveryAddress);
+  });
+
+  it('TEST 11: Smart Warehouse & Route Optimizer APIs monitor stock, auto-replenish, and recommend routes', async () => {
+    const optRes = await request(baseUrl).get('/api/optimizer/overview');
+    assert.equal(optRes.status, 200);
+    assert.equal(optRes.body.success, true);
+    assert.ok(optRes.body.data.smartWarehouse.totalSkusMonitored >= 12);
+    assert.ok(optRes.body.data.routeOptimizer.recommendations.length >= 1);
+
+    const autoRes = await request(baseUrl).post('/api/optimizer/auto-replenish').send({});
+    assert.equal(autoRes.status, 200);
+    assert.equal(autoRes.body.success, true);
+
+    const firstRec = optRes.body.data.routeOptimizer.recommendations[0];
+    const applyRes = await request(baseUrl)
+      .post(`/api/optimizer/routes/${firstRec.shipmentId}/apply`)
+      .send();
+    assert.equal(applyRes.status, 200);
+    assert.equal(applyRes.body.success, true);
+    assert.ok(applyRes.body.data.reportId);
+  });
 });

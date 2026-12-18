@@ -117,7 +117,7 @@ describe('CHAIN SIGHT Risk Scoring, Exception Detection & Operations Assistant (
     assert.ok(Array.isArray(first.riskAssessment?.factors));
   });
 
-  it('GET /api/alerts detects overdue, missing, inactivity, and high-risk alerts and supports resolve/reopen', async () => {
+  it('GET /api/alerts returns only Delayed and Missing exceptions for resolution and supports resolve/reopen', async () => {
     const res = await request(app).get('/api/alerts');
     assert.equal(res.status, 200);
     assert.equal(res.body.success, true);
@@ -125,6 +125,12 @@ describe('CHAIN SIGHT Risk Scoring, Exception Detection & Operations Assistant (
     assert.ok(res.body.summary.delayedShipments >= 3);
     assert.ok(res.body.summary.missingShipments >= 2);
     assert.ok(res.body.highRiskShipments.length >= 3);
+    assert.ok(
+      res.body.data.every(
+        (a: { status: string }) => a.status === 'Delayed' || a.status === 'Missing'
+      ),
+      'Active exceptions must only include Delayed and Missing shipments'
+    );
 
     const firstAlert = res.body.data[0];
     assert.ok(firstAlert.exceptionType);

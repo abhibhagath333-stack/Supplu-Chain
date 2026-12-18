@@ -91,6 +91,9 @@ export const createReplenishmentOrderSchema = z.object({
 export const confirmReceiptSchema = z.object({
   shipmentId: z.string().trim().toUpperCase().min(3),
   receivedBy: z.string().trim().min(2).max(120).default('Warehouse Receiving Desk'),
+  receiverContact: z.string().trim().max(80).optional(),
+  receiverNotes: z.string().trim().max(300).optional(),
+  deliveryAddress: z.string().trim().max(240).optional(),
 });
 
 export type ListInventoryQuery = z.infer<typeof listInventoryQuerySchema>;
