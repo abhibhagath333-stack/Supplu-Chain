@@ -1,0 +1,33 @@
+{
+  "name": "chainsight-server",
+  "version": "2.0.0",
+  "description": "CHAIN SIGHT real-time paper shipment tracking API (Express + TypeScript + SQLite3)",
+  "main": "dist/server.js",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "seed": "tsx src/seed/runSeed.ts",
+    "test": "tsx --test tests/shipments.api.test.ts tests/realtime.socket.test.ts tests/intelligence.test.ts tests/india.dataset.test.ts tests/inventory.test.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1",
+    "sqlite3": "^5.1.7",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.4",
+    "@types/sqlite3": "^3.1.11",
+    "@types/supertest": "^6.0.2",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}
